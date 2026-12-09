@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+
+  --color-pine-50: #f0f7f3;
+  --color-pine-100: #dbeee3;
+  --color-pine-200: #b9dcc8;
+  --color-pine-300: #8cc3a6;
+  --color-pine-400: #5ba37f;
+  --color-pine-500: #3a8662;
+  --color-pine-600: #2a6b4d;
+  --color-pine-700: #22563f;
+  --color-pine-800: #1d4534;
+  --color-pine-900: #14332a;
+  --color-pine-950: #0b1f19;
+
+  --color-berry-500: #c8323f;
+  --color-berry-600: #a92633;
+  --color-berry-50: #fdf2f3;
+
+  --color-gold-300: #f0d08a;
+  --color-gold-400: #e5b85c;
+  --color-gold-500: #d29c34;
+
+  --color-cream: #faf7f1;
+  --color-ink: #1b2420;
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-cream text-ink font-sans antialiased;
+  }
+  ::selection {
+    background: var(--color-gold-300);
+    color: var(--color-ink);
+  }
+}
+
+@utility input-base {
+  @apply w-full rounded-xl border border-stone-300 bg-white px-4 py-3 text-[15px] text-ink shadow-[0_1px_0_rgba(0,0,0,0.02)] transition outline-none placeholder:text-stone-400 hover:border-stone-400 focus:border-pine-600 focus:ring-4 focus:ring-pine-600/15 aria-[invalid=true]:border-berry-500 aria-[invalid=true]:focus:ring-berry-500/15 data-[invalid=true]:border-berry-500;
+}
+
+/* Soft festive night sky used behind the hero */
+.night-sky {
+  background-color: var(--color-pine-950);
+  background-image:
+    radial-gradient(1px 1px at 20% 30%, rgba(255, 255, 255, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 70% 20%, rgba(255, 255, 255, 0.6), transparent 60%),
+    radial-gradient(1.5px 1.5px at 40% 70%, rgba(255, 255, 255, 0.5), transparent 60%),
+    radial-gradient(1px 1px at 85% 60%, rgba(255, 255, 255, 0.6), transparent 60%),
+    radial-gradient(1.5px 1.5px at 10% 80%, rgba(255, 255, 255, 0.4), transparent 60%),
+    radial-gradient(1px 1px at 55% 45%, rgba(255, 255, 255, 0.5), transparent 60%),
+    radial-gradient(60% 80% at 80% 0%, rgba(229, 184, 92, 0.18), transparent 70%),
+    radial-gradient(70% 70% at 0% 100%, rgba(58, 134, 98, 0.35), transparent 70%);
+  background-size:
+    220px 220px, 260px 260px, 300px 300px, 240px 240px, 280px 280px, 200px 200px,
+    100% 100%, 100% 100%;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-rise {
+  animation: rise 0.35s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise {
+    animation: none;
+  }
+}
