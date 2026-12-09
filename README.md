@@ -8,7 +8,7 @@ The public site where people register for **Touching Lives at Christmas (TLC) 20
 - Forms: React Hook Form
 - Runs on port **3000** in development
 
-The admin dashboard in `../admin` reads the same database.
+This repository is **`tlc_user`**. The admin dashboard is a separate repository, [`tlc_admin`](https://github.com/Deyems/tlc_admin), and reads the same database.
 
 ---
 
@@ -55,11 +55,22 @@ Tested: same email in different case → rejected; three simultaneous submission
 - **Errors appear when you press Continue, not when you leave a field.** Showing errors on blur moved the layout between mouse-down and mouse-up, so clicks on the option below were silently lost; testing caught this. Once a field shows an error, it re-checks as you edit and the error clears straight away.
 - The email hint line and the "already registered" message are the same height, so the live check never shifts the layout.
 - **Continue is never disabled while the email is being checked.** Disabling it swallowed the user's first click; Continue now waits for the check itself and shows "Checking…".
-- **Draft autosave:** answers are saved to `localStorage` on this device as people type and restored if the page is reloaded, with a "Start over" link. The draft is deleted on successful submission. The confirmation checkbox is never saved.
+- **Draft autosave:** answers are saved to `localStorage` on this device as people type and restored if the page is reloaded, with a "Start over" link. The draft is deleted on successful submission and **expires after 12 hours**, so details don't linger on shared or café computers. The confirmation checkbox and honeypot are never saved.
 - Every cross-field rule (pledge amount, centre not found, and so on) runs per step. Zod 4 skips object-level refinements while any other field is invalid, so a single schema would have hidden those errors until the last step. `parseRegistration` runs four step schemas and merges their results.
 - Searchable combobox: type to filter (accents ignored, "starts with" matches first), ↑/↓ to move, Enter to choose, Esc to close.
 - Accessible markup: labels or legends on every control, `aria-invalid` and `aria-describedby` on errors, radio and checkbox semantics under the styled pills and cards, focus rings, `prefers-reduced-motion` respected.
 - Mobile-first layout; checked at 390px wide.
+
+### Abuse protection (for public deployment)
+
+| Layer | Where | What it does |
+|---|---|---|
+| Vercel **BotID** | `src/instrumentation-client.ts` (client), `isBot()` in `src/lib/protection.ts` (server) | Invisible bot check on the form's server actions (POSTs to `/register`). Only consulted when running on Vercel; a bot verdict on submit returns "please refresh and try again" (never a fake success, in case a real person is misjudged). |
+| **Honeypot** | hidden `website` field in the form; checked first in `submitRegistration` | Off-screen, `aria-hidden` and skipped by Tab. If a bot fills it, it gets a fake success and nothing is saved. |
+| **Rate limits** | `rateLimit()` in `src/lib/protection.ts`, a Postgres `rate_limits` table | Submissions: 20 per 10 minutes per network. Email checks: 60 per 10 minutes per network; over the limit the check answers "available", revealing nothing, and the final submit still enforces uniqueness. Limits are generous on purpose because mobile carriers and church Wi-Fi share one IP among many people. IPs are stored only as SHA-256 hashes; old windows are cleaned up automatically. If the limiter's database call fails, it lets the request through rather than blocking real users. |
+| **Security headers** | `next.config.ts` | HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, and a CSP with `frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`. `script-src` is intentionally not restricted so BotID can load. `X-Powered-By` is removed. |
+
+Client IPs come from `x-forwarded-for`, which Vercel sets itself (it can't be spoofed there).
 
 ### Deadline
 
@@ -82,6 +93,10 @@ Table `registrations`:
 
 Indexes: unique `lower(email)`, unique `reference`, plus `created_at`, `center` and `country` for the dashboard.
 
+Table `rate_limits` (`key`, `window_start`, `count`, primary key on both): fixed-window counters for the abuse protection above. Keys are `<action>:<sha256 of IP or email>`.
+
+Migrations live in `drizzle/` (`0000_init.sql` creates both tables). Use `db:push` locally and `db:migrate` for production.
+
 ---
 
 ## Project structure
@@ -96,6 +111,7 @@ src/
       page.tsx                  static shell + per-request open/closed gate
       registration-form.tsx     the 4-step form, review, success screen, draft autosave
       actions.ts                server actions: checkEmailAvailable, submitRegistration
+  instrumentation-client.ts     Vercel BotID client setup
   components/
     site-header.tsx
     form/field.tsx              label / hint / error wrapper
@@ -108,8 +124,12 @@ src/
     options.ts                  titles, age brackets, packages, 240+ centres, countries
     validation.ts               Zod step schemas + parseRegistration
     deadline.ts                 closing-time helpers
-scripts/seed.ts                 development sample data
+    protection.ts               client IP, Postgres rate limiter, BotID check
+scripts/seed.ts                 development sample data (refuses non-local databases)
+drizzle/                        SQL migrations (db:generate / db:migrate)
 drizzle.config.ts
+next.config.ts                  security headers
+vercel.json                     pins functions to London (lhr1), next to the database
 ```
 
 ---
@@ -127,9 +147,11 @@ npm run dev                     # http://localhost:3000
 | Script | Purpose |
 |---|---|
 | `dev` / `build` / `start` | Next.js |
-| `db:push` | Apply `schema.ts` to the database (development) |
+| `db:push` | Apply `schema.ts` to the database directly (local development) |
+| `db:generate` | Write a new SQL migration in `drizzle/` after changing `schema.ts` |
+| `db:migrate` | Apply pending migrations (production; use the *direct*, unpooled connection string) |
 | `db:studio` | Drizzle Studio, a browser UI for the database |
-| `db:seed` | Insert sample data (refuses when `NODE_ENV=production`) |
+| `db:seed` | Insert sample data: `npm run db:seed -- 300`. Refuses when `NODE_ENV=production` or when `DATABASE_URL` isn't local (override with `--allow-remote` for a throwaway database). |
 | `typecheck` | `tsc --noEmit` |
 | `lint` | ESLint. On Node < 20.12 the default formatter crashes; use `npx eslint src -f json` or upgrade Node. |
 
@@ -139,17 +161,24 @@ Remove sample data: `DELETE FROM registrations WHERE email LIKE '%@example.test'
 
 | Name | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | PostgreSQL connection string (same database as the admin) |
+| `DATABASE_URL` | yes | PostgreSQL connection string (same database as the admin). On Vercel use the provider's **pooled** string. |
 | `REGISTRATION_CLOSES_AT` | no | ISO 8601 date-time with offset; defaults to 18 Dec 2026 23:59 WAT |
 
 ---
 
 ## Notes for Next.js 16.5
 
+**Tailwind is wired in through `next.config.ts`.** The `turbopack.rules` entry that runs `*.css` through `@tailwindcss/turbopack` must stay; there is no `postcss.config`. Without it the build still succeeds but warns `Unknown at rule: @theme` / `@utility`, and the site ships unstyled.
+
+
 This version prerenders by default and refuses to build if request-time data is read outside `<Suspense>`. Consequences in this code:
 - `/register` reads the deadline inside `RegistrationGate`, wrapped in `<Suspense>` and preceded by `await connection()`.
 - Avoid a bare `new Date()` in components that are prerendered (the landing page footer year is a literal for this reason).
 - Read the bundled docs in `node_modules/next/dist/docs/` before using unfamiliar APIs (see `AGENTS.md`).
+
+## Deploying
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the step-by-step Vercel guide, the security overview and how schema changes flow to the admin repo.
 
 ## Known limitations / next steps
 
