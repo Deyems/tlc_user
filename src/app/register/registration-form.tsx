@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  ChevronDown,
   Car,
   CircleAlert,
   CircleCheck,
@@ -100,9 +101,12 @@ const DEFAULTS: RegistrationInput = {
   church: "",
   additionalInfo: "",
   consent: false,
+  website: "",
 };
 
 const DRAFT_KEY = "tlc26-registration-draft";
+/** Drafts older than this are discarded, so details don't linger on shared computers. */
+const DRAFT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 const resolver: Resolver<RegistrationInput> = async (values) => {
   const result = parseRegistration(values);
@@ -129,20 +133,35 @@ export function RegistrationForm() {
     handleSubmit,
     trigger,
     getValues,
+    getFieldState,
     setError,
     setFocus,
     watch,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<RegistrationInput>({ resolver, mode: "onTouched", defaultValues: DEFAULTS });
+  } = useForm<RegistrationInput>({ resolver, mode: "onSubmit", defaultValues: DEFAULTS });
+
+  // Errors appear when the user presses Continue (never on blur: a blur-time error
+  // shifts the layout between mousedown and mouseup and swallows the user's click).
+  // Once a field shows an error, re-check it as they edit so it clears immediately.
+  useEffect(() => {
+    const sub = watch((_values, { name, type }) => {
+      if (type === "change" && name && getFieldState(name).error) void trigger(name);
+    });
+    return () => sub.unsubscribe();
+  }, [watch, trigger, getFieldState]);
 
   // ---- Draft autosave (this device only) ----
   useEffect(() => {
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (raw) {
-        const draft = JSON.parse(raw) as { values: Partial<RegistrationInput>; step: number };
-        reset({ ...DEFAULTS, ...draft.values, consent: false });
+        const draft = JSON.parse(raw) as { values: Partial<RegistrationInput>; step: number; savedAt?: number };
+        if (!draft.savedAt || Date.now() - draft.savedAt > DRAFT_MAX_AGE_MS) {
+          localStorage.removeItem(DRAFT_KEY);
+          return;
+        }
+        reset({ ...DEFAULTS, ...draft.values, consent: false, website: "" });
         setStep(Math.min(Math.max(draft.step ?? 0, 0), STEPS.length - 1));
         setDraftRestored(true);
       }
@@ -158,9 +177,10 @@ export function RegistrationForm() {
     const sub = watch((values) => {
       clearTimeout(t);
       t = setTimeout(() => {
-        const { consent: _consent, ...rest } = values;
+        const { consent: _consent, website: _website, ...rest } = values;
         void _consent;
-        localStorage.setItem(DRAFT_KEY, JSON.stringify({ values: rest, step: stepRef.current }));
+        void _website;
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({ values: rest, step: stepRef.current, savedAt: Date.now() }));
       }, 400);
     });
     return () => {
@@ -177,7 +197,7 @@ export function RegistrationForm() {
     setEmailStatus(null);
   };
 
-  // ---- Email duplicate check ----
+  // ---- Email duplicate check (runs on blur; its message replaces a same-height hint, so no layout shift) ----
   const email = watch("email");
   const normalizedEmail = (email ?? "").trim().toLowerCase();
   const currentEmailStatus = emailStatus?.email === normalizedEmail ? emailStatus.state : null;
@@ -193,7 +213,7 @@ export function RegistrationForm() {
 
   const emailError =
     errors.email?.message ??
-    (currentEmailStatus === "taken" ? "This email has already been used to register for TLC 2026." : undefined);
+    (currentEmailStatus === "taken" ? "This email is already registered for TLC 2026." : undefined);
 
   // ---- Navigation ----
   const goTo = (i: number) => {
@@ -202,7 +222,17 @@ export function RegistrationForm() {
     requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
 
+  const [advancing, setAdvancing] = useState(false);
   const next = async () => {
+    if (advancing) return;
+    setAdvancing(true);
+    try {
+      await advance();
+    } finally {
+      setAdvancing(false);
+    }
+  };
+  const advance = async () => {
     const ok = await trigger(STEPS[step].fields, { shouldFocus: true });
     if (!ok) return;
     if (step === 0) {
@@ -330,8 +360,15 @@ export function RegistrationForm() {
           if (step < STEPS.length - 1) void next();
           else void onSubmit();
         }}
-        className="rounded-3xl border border-stone-200/80 bg-white shadow-xl shadow-pine-950/5"
+        className="relative rounded-3xl border border-stone-200/80 bg-white shadow-xl shadow-pine-950/5"
       >
+        {/* Honeypot: hidden from people and assistive tech; bots tend to fill it. */}
+        <div aria-hidden="true" className="absolute -left-[10000px] h-px w-px overflow-hidden">
+          <label>
+            Website
+            <input type="text" tabIndex={-1} autoComplete="off" {...register("website")} />
+          </label>
+        </div>
         <div className="border-b border-stone-100 px-5 pt-6 pb-5 sm:px-8">
           <p className="text-xs font-semibold tracking-wider text-pine-600 uppercase">
             Step {step + 1} of {STEPS.length}
@@ -352,12 +389,14 @@ export function RegistrationForm() {
             <>
               <div className="grid gap-5 sm:grid-cols-[150px_1fr]">
                 <Field id="title" label="Title" error={errors.title?.message}>
-                  <select id="title" {...register("title")} className="input-base appearance-none bg-[url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2216%22 height=%2216%22 fill=%22none%22 stroke=%22%2378716c%22 stroke-width=%222%22 viewBox=%220 0 24 24%22><path d=%22m6 9 6 6 6-6%22/></svg>')] bg-[right_0.9rem_center] bg-no-repeat pr-9">
-                    <option value="">Select…</option>
-                    {TITLES.map((t) => (
-                      <option key={t}>{t}</option>
-                    ))}
-                  </select>
+                  <SelectWrap>
+                    <select id="title" {...register("title")} className="input-base appearance-none pr-10">
+                      <option value="">Select…</option>
+                      {TITLES.map((t) => (
+                        <option key={t}>{t}</option>
+                      ))}
+                    </select>
+                  </SelectWrap>
                 </Field>
                 <Field
                   id="fullName"
@@ -589,11 +628,12 @@ export function RegistrationForm() {
                         {financial && (
                           <div className="grid gap-4 sm:grid-cols-[180px_1fr]">
                             <Field id="supportCurrency" label="Currency" required error={errors.supportCurrency?.message}>
-                              <select
+                              <SelectWrap>
+<select
                                 id="supportCurrency"
                                 aria-invalid={!!errors.supportCurrency}
                                 {...register("supportCurrency")}
-                                className="input-base"
+                                className="input-base appearance-none pr-10"
                               >
                                 <option value="">Select…</option>
                                 {CURRENCIES.map((c) => (
@@ -602,6 +642,7 @@ export function RegistrationForm() {
                                   </option>
                                 ))}
                               </select>
+                              </SelectWrap>
                             </Field>
                             <Field id="supportAmount" label="Amount" required error={errors.supportAmount?.message}>
                               <input
@@ -842,12 +883,16 @@ export function RegistrationForm() {
           )}
           <button
             type="submit"
-            disabled={isSubmitting || currentEmailStatus === "checking"}
+            disabled={isSubmitting}
             className="inline-flex items-center gap-2 rounded-full bg-pine-800 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-pine-900 focus-visible:ring-4 focus-visible:ring-pine-700/30 focus-visible:outline-none disabled:opacity-60"
           >
             {isSubmitting ? (
               <>
                 <LoaderCircle className="size-4 animate-spin" aria-hidden /> Submitting…
+              </>
+            ) : advancing && step === 0 ? (
+              <>
+                <LoaderCircle className="size-4 animate-spin" aria-hidden /> Checking…
               </>
             ) : step < STEPS.length - 1 ? (
               <>
@@ -864,6 +909,15 @@ export function RegistrationForm() {
         <ShieldCheck className="size-4 shrink-0" aria-hidden />
         Your answers are saved on this device as you go, and are confidential once submitted.
       </p>
+    </div>
+  );
+}
+
+function SelectWrap({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="relative">
+      {children}
+      <ChevronDown className="pointer-events-none absolute top-1/2 right-3.5 size-4 -translate-y-1/2 text-stone-500" aria-hidden />
     </div>
   );
 }

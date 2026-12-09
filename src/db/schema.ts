@@ -7,8 +7,10 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   index,
+  integer,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -62,6 +64,20 @@ export const registrations = pgTable(
     index("registrations_center_idx").on(t.center),
     index("registrations_country_idx").on(t.country),
   ],
+);
+
+/**
+ * Fixed-window request counters used for rate limiting (both apps).
+ * `key` is "<action>:<sha256 of client IP or email>" — raw IPs are never stored.
+ */
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.windowStart] }), index("rate_limits_window_idx").on(t.windowStart)],
 );
 
 export type Registration = typeof registrations.$inferSelect;

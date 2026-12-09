@@ -130,7 +130,7 @@ export const STEP_SCHEMAS = [personalSchema, involvementSchema, locationSchema, 
 export type PersonalInput = z.input<typeof personalSchema>;
 export type RegistrationInput = z.input<typeof personalSchema> &
   z.input<typeof involvementSchema> &
-  z.input<typeof locationSchema> & { consent?: boolean };
+  z.input<typeof locationSchema> & { consent?: boolean; /** honeypot, must stay empty */ website?: string };
 
 export type RegistrationData = z.output<typeof personalSchema> &
   z.output<typeof involvementSchema> &

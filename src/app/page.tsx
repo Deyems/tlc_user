@@ -44,7 +44,7 @@ export default function Home() {
       </section>
 
       <main className="flex-1">
-        <section className="mx-auto -mt-14 max-w-6xl px-5 sm:px-8">
+        <section className="relative z-10 mx-auto -mt-14 max-w-6xl px-5 sm:px-8">
           <div className="grid gap-4 md:grid-cols-3">
             {PACKAGES.map((p, i) => (
               <article

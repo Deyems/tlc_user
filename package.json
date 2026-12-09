@@ -10,9 +10,13 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "db:seed": "tsx scripts/seed.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate"
   },
   "dependencies": {
+    "@vercel/functions": "^3.12.2",
+    "botid": "^1.5.15",
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^1.89.0",
     "next": "16.5.1",

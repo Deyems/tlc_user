@@ -20,7 +20,21 @@ if (process.env.NODE_ENV === "production") {
   process.exit(1);
 }
 
-const count = Number(process.argv[2] ?? 250);
+// Never write fake people into a hosted (production) database by accident.
+const dbHost = (() => {
+  try {
+    return new URL(process.env.DATABASE_URL ?? "").hostname;
+  } catch {
+    return "";
+  }
+})();
+if (!["localhost", "127.0.0.1", "::1", ""].includes(dbHost) && !process.argv.includes("--allow-remote")) {
+  console.error(`Refusing to seed: DATABASE_URL points at "${dbHost}", not a local database.`);
+  console.error("If this really is a throwaway database, re-run with --allow-remote.");
+  process.exit(1);
+}
+
+const count = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 250);
 const FIRST = ["Ada", "Tunde", "Ngozi", "Kwame", "Esther", "Samuel", "Grace", "David", "Amina", "John", "Blessing", "Femi", "Ruth", "Emeka", "Abena", "Joseph", "Mercy", "Daniel", "Funmi", "Peter"];
 const LAST = ["Okonkwo", "Adeyemi", "Mensah", "Bello", "Okafor", "Owusu", "Eze", "Ibrahim", "Adebayo", "Boateng", "Nwosu", "Ogunleye", "Kamara", "Mukasa", "Ndlovu"];
 const COUNTRY_FOR: Record<string, string> = {
