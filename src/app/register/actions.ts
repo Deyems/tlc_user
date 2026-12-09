@@ -1,0 +1,121 @@
+"use server";
+
+import { randomInt } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { db, schema } from "@/db";
+import { isRegistrationOpen } from "@/lib/deadline";
+import { emailSchema, parseRegistration, type FieldErrorMap } from "@/lib/validation";
+
+export type SubmitResult =
+  | { ok: true; reference: string; firstName: string; email: string }
+  | {
+      ok: false;
+      code: "DUPLICATE_EMAIL" | "VALIDATION" | "CLOSED" | "SERVER";
+      message: string;
+      fieldErrors?: FieldErrorMap;
+    };
+
+const REF_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O/1/I/L
+
+function makeReference() {
+  let s = "";
+  for (let i = 0; i < 6; i++) s += REF_ALPHABET[randomInt(REF_ALPHABET.length)];
+  return `TLC26-${s}`;
+}
+
+/** Postgres error details, whether or not the driver error is wrapped by Drizzle. */
+function pgError(err: unknown): { code?: string; constraint?: string } {
+  let e: unknown = err;
+  for (let depth = 0; e && depth < 4; depth++) {
+    const candidate = e as { code?: unknown; constraint?: unknown; cause?: unknown };
+    if (typeof candidate.code === "string" && /^[0-9A-Z]{5}$/.test(candidate.code)) {
+      return {
+        code: candidate.code,
+        constraint: typeof candidate.constraint === "string" ? candidate.constraint : undefined,
+      };
+    }
+    e = candidate.cause;
+  }
+  return {};
+}
+
+async function emailExists(email: string) {
+  const rows = await db
+    .select({ id: schema.registrations.id })
+    .from(schema.registrations)
+    .where(sql`lower(${schema.registrations.email}) = ${email.toLowerCase()}`)
+    .limit(1);
+  return rows.length > 0;
+}
+
+const DUPLICATE_MESSAGE =
+  "This email address has already been used to register for TLC 2026. Each person can register only once.";
+
+/** Live check used by the form when the user leaves the email field. */
+export async function checkEmailAvailable(email: string): Promise<{ available: boolean }> {
+  const parsed = emailSchema.safeParse(email);
+  if (!parsed.success) return { available: true }; // format errors are shown client-side
+  try {
+    return { available: !(await emailExists(parsed.data)) };
+  } catch (err) {
+    console.error("checkEmailAvailable failed", err);
+    return { available: true }; // never block the user on a failed pre-check; submit re-checks
+  }
+}
+
+export async function submitRegistration(input: unknown): Promise<SubmitResult> {
+  if (!isRegistrationOpen()) {
+    return { ok: false, code: "CLOSED", message: "Registration for TLC 2026 has closed." };
+  }
+
+  const parsed = parseRegistration(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: "VALIDATION",
+      message: "Some answers need your attention.",
+      fieldErrors: parsed.errors,
+    };
+  }
+  const data = parsed.data;
+
+  try {
+    // Friendly early exit. The unique index below is what actually guarantees it.
+    if (await emailExists(data.email)) {
+      return {
+        ok: false,
+        code: "DUPLICATE_EMAIL",
+        message: DUPLICATE_MESSAGE,
+        fieldErrors: { email: "This email has already been registered" },
+      };
+    }
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const reference = makeReference();
+      try {
+        await db.insert(schema.registrations).values({ ...data, reference });
+        return { ok: true, reference, firstName: data.fullName.split(/\s+/)[0], email: data.email };
+      } catch (err) {
+        const { code, constraint } = pgError(err);
+        if (code === "23505" && constraint?.includes("email")) {
+          return {
+            ok: false,
+            code: "DUPLICATE_EMAIL",
+            message: DUPLICATE_MESSAGE,
+            fieldErrors: { email: "This email has already been registered" },
+          };
+        }
+        if (code === "23505" && constraint?.includes("reference")) continue; // retry with a new reference
+        throw err;
+      }
+    }
+    throw new Error("Could not generate a unique reference");
+  } catch (err) {
+    console.error("submitRegistration failed", err);
+    return {
+      ok: false,
+      code: "SERVER",
+      message: "We couldn't save your registration just now. Please try again in a moment.",
+    };
+  }
+}
