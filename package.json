@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:import-postgres": "tsx scripts/import-postgres.ts"
+    "db:import-postgres": "tsx scripts/import-postgres.ts",
+    "vercel-build": "node scripts/vercel-migrate.mjs && next build"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
