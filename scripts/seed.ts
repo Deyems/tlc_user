@@ -3,12 +3,13 @@
  * something to show. Every sample email ends in @example.test, so they are
  * easy to find and delete:
  *   DELETE FROM registrations WHERE email LIKE '%@example.test';
+ * Refuses anything but a local SQLite file unless --allow-remote is passed.
  *
  * Usage: npm run db:seed -- 300
  */
 import { config } from "dotenv";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
 import { registrations, type NewRegistration } from "../src/db/schema";
 import { AGE_BRACKETS, BORN_AGAIN, CENTERS, GENDERS, PACKAGES, TITLES } from "../src/lib/options";
 
@@ -20,16 +21,10 @@ if (process.env.NODE_ENV === "production") {
   process.exit(1);
 }
 
-// Never write fake people into a hosted (production) database by accident.
-const dbHost = (() => {
-  try {
-    return new URL(process.env.DATABASE_URL ?? "").hostname;
-  } catch {
-    return "";
-  }
-})();
-if (!["localhost", "127.0.0.1", "::1", ""].includes(dbHost) && !process.argv.includes("--allow-remote")) {
-  console.error(`Refusing to seed: DATABASE_URL points at "${dbHost}", not a local database.`);
+// Never write fake people into the hosted (production) database by accident.
+const url = process.env.DATABASE_URL ?? "file:../tlc.db";
+if (!url.startsWith("file:") && !process.argv.includes("--allow-remote")) {
+  console.error(`Refusing to seed: DATABASE_URL points at "${url.split("@").pop()}", not a local SQLite file.`);
   console.error("If this really is a throwaway database, re-run with --allow-remote.");
   process.exit(1);
 }
@@ -49,8 +44,7 @@ const popular = ["Ibadan North, Oyo State", "Lagos Mainland, Lagos State", "Abuj
 const centerPool = CENTERS.filter((c) => c !== "My center not found");
 
 async function main() {
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  const db = drizzle(pool);
+  const db = drizzle(createClient({ url, authToken: process.env.DATABASE_AUTH_TOKEN }));
   const rows: NewRegistration[] = [];
   const now = Date.now();
   for (let i = 0; i < count; i++) {
@@ -80,7 +74,7 @@ async function main() {
       moreInfoTkp: Math.random() < 0.5,
       financialSupport: financial,
       supportCurrency: financial ? (country === "Ghana" ? "GHS" : country === "Nigeria" ? "NGN" : "USD") : null,
-      supportAmount: financial ? String((country === "Nigeria" ? 5000 : 20) * (1 + Math.floor(Math.random() * 10))) : null,
+      supportAmount: financial ? (country === "Nigeria" ? 5000 : 20) * (1 + Math.floor(Math.random() * 10)) : null,
       package: Math.random() < 0.7 ? PACKAGES[0].value : pick(PACKAGES).value,
       center,
       city: center.split(",")[0],
@@ -90,9 +84,9 @@ async function main() {
       church: pick(["RCCG", "Deeper Life Bible Church", "Living Faith Church", "Anglican Communion", "Baptist Church", "ECWA"]),
     });
   }
-  await db.insert(registrations).values(rows).onConflictDoNothing();
-  console.log(`Seeded ${rows.length} sample registrations.`);
-  await pool.end();
+  // Batches keep each statement under SQLite's bound-parameter limit.
+  for (let i = 0; i < rows.length; i += 25) await db.insert(registrations).values(rows.slice(i, i + 25)).onConflictDoNothing();
+  console.log(`Seeded ${rows.length} sample registrations into ${url}.`);
 }
 
 main().catch((e) => {

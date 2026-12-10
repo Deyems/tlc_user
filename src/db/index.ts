@@ -1,29 +1,24 @@
 import "server-only";
-import { attachDatabasePool } from "@vercel/functions";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { createClient, type Client } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
 import * as schema from "./schema";
 
-const globalForDb = globalThis as unknown as { pgPool?: Pool };
+const globalForDb = globalThis as unknown as { libsql?: Client };
 
-// Serverless-friendly pool: few connections per function instance, idle ones
-// closed quickly. In production use your provider's *pooled* connection string
-// (e.g. Neon's "-pooler" host) so many instances can share a small server pool.
-const pool =
-  globalForDb.pgPool ??
-  new Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: 5,
-    idleTimeoutMillis: 5_000,
-    connectionTimeoutMillis: 10_000,
+/**
+ * One SQLite database shared by the TLC apps:
+ *  - locally a file next to the app folders ("file:../tlc.db"),
+ *  - in production a Turso database ("libsql://…" + DATABASE_AUTH_TOKEN).
+ * Turso speaks HTTP, so there are no connection pools to manage on serverless.
+ */
+const client =
+  globalForDb.libsql ??
+  createClient({
+    url: process.env.DATABASE_URL ?? "file:../tlc.db",
+    authToken: process.env.DATABASE_AUTH_TOKEN,
   });
 
-if (!globalForDb.pgPool) {
-  globalForDb.pgPool = pool;
-  // On Vercel (Fluid compute) keeps the instance alive just long enough to
-  // release idle connections before it is suspended. No-op elsewhere.
-  attachDatabasePool(pool);
-}
+if (!globalForDb.libsql) globalForDb.libsql = client;
 
-export const db = drizzle(pool, { schema });
+export const db = drizzle(client, { schema });
 export { schema };

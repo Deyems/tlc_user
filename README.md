@@ -3,12 +3,16 @@
 The public site where people register for **Touching Lives at Christmas (TLC) 2026**. It replaces the old form at `forms.tkpmission.org/program/touching-lives-at-christmas/register`, collects the same information, and adds a guided multi-step flow, live validation and **one registration per email address**.
 
 - Framework: Next.js 16 (App Router), React 19, Tailwind CSS 4
-- Data: PostgreSQL via Drizzle ORM (`pg` driver)
+- Data: **SQLite** via Drizzle ORM and `@libsql/client`: a local file in development, [Turso](https://turso.tech) (hosted SQLite, free plan) in production. **One database is shared** with the orientation app.
 - Validation: Zod 4 (the same schemas run in the browser and on the server)
 - Forms: React Hook Form
 - Runs on port **3000** in development
 
-This repository is **`tlc_user`**. The admin dashboard is a separate repository, [`tlc_admin`](https://github.com/Deyems/tlc_admin), and reads the same database.
+This repository is **`tlc_user`**. It shares one database with two other repositories:
+- the orientation attendance site, [`tlc_orientation`](https://github.com/Deyems/tlc_orientation), which owns the `participants` table;
+- the admin dashboard, [`tlc_admin`](https://github.com/Deyems/tlc_admin), which reads both.
+
+What each app does, the user flows and a test checklist are in [PRODUCT.md](PRODUCT.md).
 
 ---
 
@@ -44,11 +48,11 @@ The rule is enforced in three layers, so it holds even under concurrent submissi
 
 1. **Live check in the browser.** When the email field loses focus, the form calls the `checkEmailAvailable` server action and shows a ✓ or an inline "This email is already registered for TLC 2026." Pressing **Continue** on step 1 runs the check again and stops there if the email is taken.
 2. **Server check on submit.** `submitRegistration` re-validates the whole payload, then looks the email up before inserting.
-3. **Database guarantee.** A unique index on `lower(email)` (`registrations_email_lower_unique`). If two submissions race, Postgres rejects the second; the action recognises the unique-violation (`23505`) and returns the same friendly "already registered" message.
+3. **Database guarantee.** A unique index on `email` (`registrations_email_unique`); emails are always stored lower-cased, so it is case-insensitive in practice. If two submissions race, SQLite rejects the second (`UNIQUE constraint failed: registrations.email`); the action recognises it and returns the same friendly "already registered" message.
 
 Emails are trimmed and lower-cased before they are stored, so `Ada@Mail.com` and ` ada@mail.com ` count as the same person. Gmail-style aliases (`ada+tlc@gmail.com`, dots) are treated as different addresses.
 
-Tested: same email in different case → rejected; three simultaneous submissions with one email → exactly one saved; a second visit with a registered email → blocked at step 1.
+Tested (on SQLite): the full 4-step flow in Chrome; same email in different case → `DUPLICATE_EMAIL`; three simultaneous submissions with one email → exactly one saved, the other two get `DUPLICATE_EMAIL`; a second visit with a registered email → blocked at step 1.
 
 ### UX details worth knowing
 
@@ -67,7 +71,7 @@ Tested: same email in different case → rejected; three simultaneous submission
 |---|---|---|
 | Vercel **BotID** | `src/instrumentation-client.ts` (client), `isBot()` in `src/lib/protection.ts` (server) | Invisible bot check on the form's server actions (POSTs to `/register`). Only consulted when running on Vercel; a bot verdict on submit returns "please refresh and try again" (never a fake success, in case a real person is misjudged). |
 | **Honeypot** | hidden `website` field in the form; checked first in `submitRegistration` | Off-screen, `aria-hidden` and skipped by Tab. If a bot fills it, it gets a fake success and nothing is saved. |
-| **Rate limits** | `rateLimit()` in `src/lib/protection.ts`, a Postgres `rate_limits` table | Submissions: 20 per 10 minutes per network. Email checks: 60 per 10 minutes per network; over the limit the check answers "available", revealing nothing, and the final submit still enforces uniqueness. Limits are generous on purpose because mobile carriers and church Wi-Fi share one IP among many people. IPs are stored only as SHA-256 hashes; old windows are cleaned up automatically. If the limiter's database call fails, it lets the request through rather than blocking real users. |
+| **Rate limits** | `rateLimit()` in `src/lib/protection.ts`, the shared `rate_limits` table | Submissions: 20 per 10 minutes per network. Email checks: 60 per 10 minutes per network; over the limit the check answers "available", revealing nothing, and the final submit still enforces uniqueness. Limits are generous on purpose because mobile carriers and church Wi-Fi share one IP among many people. IPs are stored only as SHA-256 hashes; old windows are cleaned up automatically. If the limiter's database call fails, it lets the request through rather than blocking real users. |
 | **Security headers** | `next.config.ts` | HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, and a CSP with `frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`. `script-src` is intentionally not restricted so BotID can load. `X-Powered-By` is removed. |
 
 Client IPs come from `x-forwarded-for`, which Vercel sets itself (it can't be spoofed there).
@@ -80,22 +84,24 @@ Registration closes at `REGISTRATION_CLOSES_AT` (default `2026-12-18T23:59:00+01
 
 ## Data model
 
-`src/db/schema.ts` is the **source of truth** for the database. The admin keeps a copy, so update both when this changes.
+One SQLite database is shared by the three apps. This repo owns **only** the `registrations` table: `src/db/schema.ts` is its source of truth, and the admin keeps a copy, so update both when this changes. `drizzle.config.ts` limits drizzle-kit to this table (`tablesFilter`) and records migrations in `__drizzle_migrations_registration`, so this repo and the orientation repo never touch each other's tables.
 
 Table `registrations`:
 
 | Column | Notes |
 |---|---|
-| `id` uuid PK, `reference` unique, `created_at` timestamptz | |
+| `id` text (UUID) PK, `reference` unique, `created_at` integer (ms since epoch) | |
 | `title`, `full_name`, `email`, `phone`, `gender`, `age_bracket`, `born_again`, `born_again_when`, `profession` | Section 1 |
-| `will_participate`, `vehicle_available`, `counsellor`, `follow_up`, `more_info_tkp`, `financial_support` (booleans), `support_currency`, `support_amount` numeric(14,2) | Section 2 (currency and amount are null unless pledging) |
+| `will_participate`, `vehicle_available`, `counsellor`, `follow_up`, `more_info_tkp`, `financial_support` (0/1 integers, booleans in code), `support_currency`, `support_amount` real | Section 2 (currency and amount are null unless pledging) |
 | `package`, `center`, `center_other`, `city`, `state_region`, `country`, `contact_address`, `church`, `additional_info` | Section 3 |
 
-Indexes: unique `lower(email)`, unique `reference`, plus `created_at`, `center` and `country` for the dashboard.
+Indexes: unique `email`, unique `reference`, plus `created_at`, `center` and `country` for the dashboard.
 
-Table `rate_limits` (`key`, `window_start`, `count`, primary key on both): fixed-window counters for the abuse protection above. Keys are `<action>:<sha256 of IP or email>`.
+Table `rate_limits` (`key`, `window_start`, `count`, primary key on both): fixed-window counters shared by all three apps. Keys are `<action>:<sha256 of IP or email>`. No repo owns it: `src/lib/protection.ts` creates it on first use (`src/db/rate-limits.ts`, identical in all three repos).
 
-Migrations live in `drizzle/` (`0000_init.sql` creates both tables). Use `db:push` locally and `db:migrate` for production.
+Migrations live in `drizzle/` (`0000_init.sql` creates `registrations`). Use `db:push` locally and `db:migrate` for production.
+
+**Moving from the old PostgreSQL database:** `npm run db:import-postgres -- "postgres://…"` copies every registration (ids and references kept) into the database in `DATABASE_URL`. It is safe to re-run; existing rows are skipped. Locally all 301 rows were imported this way.
 
 ---
 
@@ -118,18 +124,20 @@ src/
     form/choice.tsx             RadioPills, RadioCards, ToggleCard
     form/combobox.tsx           searchable single-select
   db/
-    schema.ts                   Drizzle table definition (source of truth)
-    index.ts                    pg Pool + Drizzle client (server-only)
+    schema.ts                   `registrations` table (source of truth)
+    rate-limits.ts              shared `rate_limits` table (identical in all three repos)
+    index.ts                    libSQL client + Drizzle (server-only)
   lib/
     options.ts                  titles, age brackets, packages, 240+ centres, countries
     validation.ts               Zod step schemas + parseRegistration
     deadline.ts                 closing-time helpers
-    protection.ts               client IP, Postgres rate limiter, BotID check
+    protection.ts               client IP, rate limiter, BotID check (identical in all three repos)
 scripts/seed.ts                 development sample data (refuses non-local databases)
+scripts/import-postgres.ts      one-off copy of registrations from the old PostgreSQL database
 drizzle/                        SQL migrations (db:generate / db:migrate)
 drizzle.config.ts
 next.config.ts                  security headers
-vercel.json                     pins functions to London (lhr1), next to the database
+vercel.json                     pins functions to London (lhr1); put the Turso database nearby
 ```
 
 ---
@@ -137,9 +145,9 @@ vercel.json                     pins functions to London (lhr1), next to the dat
 ## Running locally
 
 ```bash
-cp .env.example .env.local      # set DATABASE_URL
+cp .env.example .env.local      # DATABASE_URL=file:../tlc.db (a file beside the three app folders)
 npm install
-npm run db:push                 # create/update the table from src/db/schema.ts
+npm run db:push                 # create/update the registrations table
 npm run db:seed -- 300          # optional: 300 sample registrations (emails end in @example.test)
 npm run dev                     # http://localhost:3000
 ```
@@ -149,9 +157,10 @@ npm run dev                     # http://localhost:3000
 | `dev` / `build` / `start` | Next.js |
 | `db:push` | Apply `schema.ts` to the database directly (local development) |
 | `db:generate` | Write a new SQL migration in `drizzle/` after changing `schema.ts` |
-| `db:migrate` | Apply pending migrations (production; use the *direct*, unpooled connection string) |
+| `db:migrate` | Apply pending migrations (production: run with the Turso `DATABASE_URL` and `DATABASE_AUTH_TOKEN`) |
+| `db:import-postgres` | One-off import from the old PostgreSQL database (see Data model) |
 | `db:studio` | Drizzle Studio, a browser UI for the database |
-| `db:seed` | Insert sample data: `npm run db:seed -- 300`. Refuses when `NODE_ENV=production` or when `DATABASE_URL` isn't local (override with `--allow-remote` for a throwaway database). |
+| `db:seed` | Insert sample data: `npm run db:seed -- 300`. Refuses when `NODE_ENV=production` or when `DATABASE_URL` isn't a local `file:` database (override with `--allow-remote` for a throwaway database). |
 | `typecheck` | `tsc --noEmit` |
 | `lint` | ESLint. On Node < 20.12 the default formatter crashes; use `npx eslint src -f json` or upgrade Node. |
 
@@ -161,7 +170,8 @@ Remove sample data: `DELETE FROM registrations WHERE email LIKE '%@example.test'
 
 | Name | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | PostgreSQL connection string (same database as the admin). On Vercel use the provider's **pooled** string. |
+| `DATABASE_URL` | yes | `file:../tlc.db` locally; the shared Turso URL (`libsql://…`) in production, the same in all three projects. |
+| `DATABASE_AUTH_TOKEN` | with Turso | Turso token (`turso db tokens create tlc`). |
 | `REGISTRATION_CLOSES_AT` | no | ISO 8601 date-time with offset; defaults to 18 Dec 2026 23:59 WAT |
 
 ---
@@ -178,7 +188,7 @@ This version prerenders by default and refuses to build if request-time data is 
 
 ## Deploying
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for the step-by-step Vercel guide, the security overview and how schema changes flow to the admin repo.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the step-by-step Vercel guide, the security overview and how schema changes flow to the admin repo. [PRODUCT.md](PRODUCT.md) describes every app, user flow and action, with a test checklist and the roadmap.
 
 ## Known limitations / next steps
 

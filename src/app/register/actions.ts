@@ -24,20 +24,19 @@ function makeReference() {
   return `TLC26-${s}`;
 }
 
-/** Postgres error details, whether or not the driver error is wrapped by Drizzle. */
-function pgError(err: unknown): { code?: string; constraint?: string } {
-  let e: unknown = err;
-  for (let depth = 0; e && depth < 4; depth++) {
-    const candidate = e as { code?: unknown; constraint?: unknown; cause?: unknown };
-    if (typeof candidate.code === "string" && /^[0-9A-Z]{5}$/.test(candidate.code)) {
-      return {
-        code: candidate.code,
-        constraint: typeof candidate.constraint === "string" ? candidate.constraint : undefined,
-      };
-    }
-    e = candidate.cause;
+/**
+ * Which unique index a SQLite insert violated ("email" / "reference"), whether or
+ * not the driver error is wrapped by Drizzle. Null for any other error.
+ * SQLite reports e.g. "UNIQUE constraint failed: registrations.email".
+ */
+function uniqueViolation(err: unknown): "email" | "reference" | null {
+  for (let e: unknown = err, depth = 0; e && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
+    const msg = String((e as { message?: unknown }).message ?? "");
+    if (!msg.includes("UNIQUE constraint failed")) continue;
+    if (msg.includes("registrations.email")) return "email";
+    if (msg.includes("registrations.reference")) return "reference";
   }
-  return {};
+  return null;
 }
 
 async function emailExists(email: string) {
@@ -124,11 +123,15 @@ export async function submitRegistration(input: unknown): Promise<SubmitResult> 
     for (let attempt = 0; attempt < 3; attempt++) {
       const reference = makeReference();
       try {
-        await db.insert(schema.registrations).values({ ...data, reference });
+        await db.insert(schema.registrations).values({
+          ...data,
+          supportAmount: data.supportAmount === null ? null : Number(data.supportAmount),
+          reference,
+        });
         return { ok: true, reference, firstName: data.fullName.split(/\s+/)[0], email: data.email };
       } catch (err) {
-        const { code, constraint } = pgError(err);
-        if (code === "23505" && constraint?.includes("email")) {
+        const violated = uniqueViolation(err);
+        if (violated === "email") {
           return {
             ok: false,
             code: "DUPLICATE_EMAIL",
@@ -136,7 +139,7 @@ export async function submitRegistration(input: unknown): Promise<SubmitResult> 
             fieldErrors: { email: "This email has already been registered" },
           };
         }
-        if (code === "23505" && constraint?.includes("reference")) continue; // retry with a new reference
+        if (violated === "reference") continue; // retry with a new reference
         throw err;
       }
     }
