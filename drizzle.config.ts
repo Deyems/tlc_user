@@ -12,8 +12,8 @@ export default defineConfig({
   out: "./drizzle",
   dialect: "turso",
   dbCredentials: {
-    url: process.env.DATABASE_URL ?? "file:../tlc.db",
-    authToken: process.env.DATABASE_AUTH_TOKEN,
+    url: process.env.TURSO_DATABASE_URL ?? "file:../tlc.db",
+    authToken: process.env.TURSO_AUTH_TOKEN,
   },
   tablesFilter: ["registrations"],
   migrations: { table: "__drizzle_migrations_registration" },

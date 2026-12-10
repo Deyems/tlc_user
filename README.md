@@ -101,7 +101,7 @@ Table `rate_limits` (`key`, `window_start`, `count`, primary key on both): fixed
 
 Migrations live in `drizzle/` (`0000_init.sql` creates `registrations`). Use `db:push` locally and `db:migrate` for production.
 
-**Moving from the old PostgreSQL database:** `npm run db:import-postgres -- "postgres://…"` copies every registration (ids and references kept) into the database in `DATABASE_URL`. It is safe to re-run; existing rows are skipped. Locally all 301 rows were imported this way.
+**Moving from the old PostgreSQL database:** `npm run db:import-postgres -- "postgres://…"` copies every registration (ids and references kept) into the database in `TURSO_DATABASE_URL`. It is safe to re-run; existing rows are skipped. Locally all 301 rows were imported this way.
 
 ---
 
@@ -145,7 +145,7 @@ vercel.json                     pins functions to London (lhr1); put the Turso d
 ## Running locally
 
 ```bash
-cp .env.example .env.local      # DATABASE_URL=file:../tlc.db (a file beside the three app folders)
+cp .env.example .env.local      # TURSO_DATABASE_URL=file:../tlc.db (a file beside the three app folders)
 npm install
 npm run db:push                 # create/update the registrations table
 npm run db:seed -- 300          # optional: 300 sample registrations (emails end in @example.test)
@@ -157,10 +157,10 @@ npm run dev                     # http://localhost:3000
 | `dev` / `build` / `start` | Next.js |
 | `db:push` | Apply `schema.ts` to the database directly (local development) |
 | `db:generate` | Write a new SQL migration in `drizzle/` after changing `schema.ts` |
-| `db:migrate` | Apply pending migrations (production: run with the Turso `DATABASE_URL` and `DATABASE_AUTH_TOKEN`) |
+| `db:migrate` | Apply pending migrations (production: run with the Turso `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`) |
 | `db:import-postgres` | One-off import from the old PostgreSQL database (see Data model) |
 | `db:studio` | Drizzle Studio, a browser UI for the database |
-| `db:seed` | Insert sample data: `npm run db:seed -- 300`. Refuses when `NODE_ENV=production` or when `DATABASE_URL` isn't a local `file:` database (override with `--allow-remote` for a throwaway database). |
+| `db:seed` | Insert sample data: `npm run db:seed -- 300`. Refuses when `NODE_ENV=production` or when `TURSO_DATABASE_URL` isn't a local `file:` database (override with `--allow-remote` for a throwaway database). |
 | `typecheck` | `tsc --noEmit` |
 | `lint` | ESLint. On Node < 20.12 the default formatter crashes; use `npx eslint src -f json` or upgrade Node. |
 
@@ -170,8 +170,8 @@ Remove sample data: `DELETE FROM registrations WHERE email LIKE '%@example.test'
 
 | Name | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | `file:../tlc.db` locally; the shared Turso URL (`libsql://…`) in production, the same in all three projects. |
-| `DATABASE_AUTH_TOKEN` | with Turso | Turso token (`turso db tokens create tlc`). |
+| `TURSO_DATABASE_URL` | yes | `file:../tlc.db` locally; the shared Turso URL (`libsql://…`) in production, the same in all three projects. |
+| `TURSO_AUTH_TOKEN` | with Turso | Turso token (`turso db tokens create tlc`). |
 | `REGISTRATION_CLOSES_AT` | no | ISO 8601 date-time with offset; defaults to 18 Dec 2026 23:59 WAT |
 
 ---

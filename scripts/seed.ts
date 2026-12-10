@@ -22,9 +22,9 @@ if (process.env.NODE_ENV === "production") {
 }
 
 // Never write fake people into the hosted (production) database by accident.
-const url = process.env.DATABASE_URL ?? "file:../tlc.db";
+const url = process.env.TURSO_DATABASE_URL ?? "file:../tlc.db";
 if (!url.startsWith("file:") && !process.argv.includes("--allow-remote")) {
-  console.error(`Refusing to seed: DATABASE_URL points at "${url.split("@").pop()}", not a local SQLite file.`);
+  console.error(`Refusing to seed: TURSO_DATABASE_URL points at "${url.split("@").pop()}", not a local SQLite file.`);
   console.error("If this really is a throwaway database, re-run with --allow-remote.");
   process.exit(1);
 }
@@ -44,7 +44,7 @@ const popular = ["Ibadan North, Oyo State", "Lagos Mainland, Lagos State", "Abuj
 const centerPool = CENTERS.filter((c) => c !== "My center not found");
 
 async function main() {
-  const db = drizzle(createClient({ url, authToken: process.env.DATABASE_AUTH_TOKEN }));
+  const db = drizzle(createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN }));
   const rows: NewRegistration[] = [];
   const now = Date.now();
   for (let i = 0; i < count; i++) {

@@ -1,6 +1,6 @@
 /**
  * One-off: copies every registration from the OLD PostgreSQL database into the
- * SQLite/Turso database in DATABASE_URL. Safe to re-run: rows that already exist
+ * SQLite/Turso database in TURSO_DATABASE_URL. Safe to re-run: rows that already exist
  * (same id, reference or email) are skipped. Ids and references are kept.
  *
  *   npm run db:import-postgres -- "postgres://user:pass@host/db"
@@ -21,7 +21,7 @@ if (!source) {
   console.error('Usage: npm run db:import-postgres -- "postgres://user:pass@host/db"');
   process.exit(1);
 }
-const target = process.env.DATABASE_URL ?? "file:../tlc.db";
+const target = process.env.TURSO_DATABASE_URL ?? "file:../tlc.db";
 
 async function main() {
   const pg = new PgClient({ connectionString: source });
@@ -61,7 +61,7 @@ async function main() {
     additionalInfo: r.additional_info,
   }));
 
-  const db = drizzle(createClient({ url: target, authToken: process.env.DATABASE_AUTH_TOKEN }));
+  const db = drizzle(createClient({ url: target, authToken: process.env.TURSO_AUTH_TOKEN }));
   let inserted = 0;
   for (let i = 0; i < mapped.length; i += 25) {
     const res = await db.insert(registrations).values(mapped.slice(i, i + 25)).onConflictDoNothing();
