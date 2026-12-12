@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Controller, useForm, type FieldErrors, type Resolver } from "react-hook-form";
+import { Controller, useForm, type FieldErrors, type Resolver, type UseFormRegisterReturn } from "react-hook-form";
 import { Combobox } from "@/components/form/combobox";
 import { RadioCards, RadioPills, ToggleCard } from "@/components/form/choice";
 import { describedBy, Field } from "@/components/form/field";
@@ -31,6 +31,8 @@ import {
   COUNTRIES,
   CURRENCIES,
   GENDERS,
+  isMinorAnswer,
+  MAYBE_UNDER_18_BRACKET,
   PACKAGES,
   TITLES,
 } from "@/lib/options";
@@ -43,7 +45,7 @@ const STEPS: { title: string; subtitle: string; fields: FieldName[] }[] = [
   {
     title: "About you",
     subtitle: "So we know who you are and how to reach you.",
-    fields: ["title", "fullName", "email", "phone", "gender", "ageBracket", "profession"],
+    fields: ["title", "fullName", "email", "phone", "gender", "ageBracket", "under18", "guardianName", "guardianPhone", "profession"],
   },
   {
     title: "Faith & service",
@@ -69,7 +71,7 @@ const STEPS: { title: string; subtitle: string; fields: FieldName[] }[] = [
   {
     title: "Review",
     subtitle: "Check your answers, then submit.",
-    fields: ["consent"],
+    fields: ["consent", "guardianConsent"],
   },
 ];
 
@@ -80,6 +82,9 @@ const DEFAULTS: RegistrationInput = {
   phone: "",
   gender: undefined as unknown as RegistrationInput["gender"],
   ageBracket: undefined as unknown as RegistrationInput["ageBracket"],
+  under18: "",
+  guardianName: "",
+  guardianPhone: "",
   profession: "",
   bornAgain: undefined as unknown as RegistrationInput["bornAgain"],
   bornAgainWhen: "",
@@ -101,6 +106,7 @@ const DEFAULTS: RegistrationInput = {
   church: "",
   additionalInfo: "",
   consent: false,
+  guardianConsent: false,
   website: "",
 };
 
@@ -161,7 +167,8 @@ export function RegistrationForm() {
           localStorage.removeItem(DRAFT_KEY);
           return;
         }
-        reset({ ...DEFAULTS, ...draft.values, consent: false, website: "" });
+        // Agreement boxes are never restored: people tick them again before submitting.
+        reset({ ...DEFAULTS, ...draft.values, consent: false, guardianConsent: false, website: "" });
         setStep(Math.min(Math.max(draft.step ?? 0, 0), STEPS.length - 1));
         setDraftRestored(true);
       }
@@ -177,8 +184,9 @@ export function RegistrationForm() {
     const sub = watch((values) => {
       clearTimeout(t);
       t = setTimeout(() => {
-        const { consent: _consent, website: _website, ...rest } = values;
+        const { consent: _consent, guardianConsent: _guardianConsent, website: _website, ...rest } = values;
         void _consent;
+        void _guardianConsent;
         void _website;
         localStorage.setItem(DRAFT_KEY, JSON.stringify({ values: rest, step: stepRef.current, savedAt: Date.now() }));
       }, 400);
@@ -293,6 +301,8 @@ export function RegistrationForm() {
   const values = getValues();
   const financial = watch("financialSupport");
   const bornAgain = watch("bornAgain");
+  const ageBracket = watch("ageBracket");
+  const isMinor = isMinorAnswer(ageBracket, watch("under18"));
   const center = watch("center");
   const progress = ((step + 1) / STEPS.length) * 100;
 
@@ -502,6 +512,63 @@ export function RegistrationForm() {
                 />
               </Field>
 
+              {ageBracket === MAYBE_UNDER_18_BRACKET && (
+                <Field as="fieldset" id="under18" label="Are you under 18?" required error={errors.under18?.message}>
+                  <Controller
+                    control={control}
+                    name="under18"
+                    render={({ field }) => (
+                      <RadioPills
+                        name={field.name}
+                        options={["Yes", "No"]}
+                        value={field.value ?? ""}
+                        onChange={field.onChange}
+                        onBlur={field.onBlur}
+                        invalid={!!errors.under18}
+                        columns="grid-cols-2"
+                      />
+                    )}
+                  />
+                </Field>
+              )}
+
+              {isMinor && (
+                <div className="space-y-4 rounded-2xl border border-gold-400/50 bg-gold-300/15 p-4 sm:p-5">
+                  <div>
+                    <p className="text-sm font-semibold text-ink">Parent or guardian</p>
+                    <p className="mt-1 text-[13px] leading-relaxed text-stone-600">
+                      Because you&apos;re under 18, a parent or guardian must agree to this registration. We may call them
+                      to confirm.
+                    </p>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field id="guardianName" label="Their full name" required error={errors.guardianName?.message}>
+                      <input
+                        id="guardianName"
+                        autoComplete="off"
+                        aria-invalid={!!errors.guardianName}
+                        aria-describedby={describedBy("guardianName", { error: errors.guardianName })}
+                        {...register("guardianName")}
+                        className="input-base"
+                      />
+                    </Field>
+                    <Field id="guardianPhone" label="Their phone number" required error={errors.guardianPhone?.message}>
+                      <input
+                        id="guardianPhone"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="off"
+                        placeholder="+234 801 234 5678"
+                        aria-invalid={!!errors.guardianPhone}
+                        aria-describedby={describedBy("guardianPhone", { error: errors.guardianPhone })}
+                        {...register("guardianPhone")}
+                        className="input-base"
+                      />
+                    </Field>
+                  </div>
+                </div>
+              )}
+
               <Field id="profession" label="Profession / vocation" error={errors.profession?.message}>
                 <input
                   id="profession"
@@ -516,7 +583,14 @@ export function RegistrationForm() {
 
           {step === 1 && (
             <>
-              <Field as="fieldset" id="bornAgain" label="Are you born again?" required error={errors.bornAgain?.message}>
+              <Field
+                as="fieldset"
+                id="bornAgain"
+                label="Are you born again?"
+                required
+                hint="Helps us plan counselling and follow-up. Choose “Prefer not to say” if you'd rather not answer."
+                error={errors.bornAgain?.message}
+              >
                 <Controller
                   control={control}
                   name="bornAgain"
@@ -528,7 +602,7 @@ export function RegistrationForm() {
                       onChange={field.onChange}
                       onBlur={field.onBlur}
                       invalid={!!errors.bornAgain}
-                      columns="grid-cols-3"
+                      columns="grid-cols-2 sm:grid-cols-4"
                     />
                   )}
                 />
@@ -799,6 +873,9 @@ export function RegistrationForm() {
                 <Row label="Phone" value={values.phone} />
                 <Row label="Gender" value={values.gender} />
                 <Row label="Age bracket" value={values.ageBracket} />
+                {isMinor && (
+                  <Row label="Parent / guardian" value={[values.guardianName, values.guardianPhone].filter(Boolean).join(" · ")} />
+                )}
                 <Row label="Profession" value={values.profession} />
               </ReviewSection>
               <ReviewSection title="Faith & service" onEdit={() => goTo(1)}>
@@ -843,25 +920,33 @@ export function RegistrationForm() {
                 <Row label="Additional info" value={values.additionalInfo} />
               </ReviewSection>
 
-              <div>
-                <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-stone-200 bg-stone-50 p-4 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-pine-600/20">
-                  <input
-                    type="checkbox"
-                    {...register("consent")}
-                    aria-invalid={!!errors.consent}
-                    className="mt-0.5 size-5 shrink-0 accent-pine-700"
-                  />
-                  <span className="text-sm leading-relaxed text-stone-700">
-                    I confirm these details are correct. I understand my information will be kept confidential and
-                    used only to contact me about TLC and TKP activities.
-                  </span>
-                </label>
-                {errors.consent && (
-                  <p role="alert" className="mt-1.5 flex items-center gap-1.5 text-[13px] font-medium text-berry-600">
-                    <CircleAlert className="size-3.5" aria-hidden />
-                    {errors.consent.message}
-                  </p>
+              <div className="space-y-3">
+                <Agreement
+                  id="consent"
+                  checked={!!watch("consent")}
+                  error={errors.consent?.message}
+                  input={register("consent")}
+                >
+                  I confirm these details are correct, and I agree to The Kingdom Projects using them, including my answers
+                  about my faith, to organise TLC 2026 and storing them with its providers outside Nigeria, as explained in
+                  the{" "}
+                  <PrivacyLink />. If I&apos;m registering someone else, they have agreed to this.
+                </Agreement>
+                {isMinor && (
+                  <Agreement
+                    id="guardianConsent"
+                    checked={!!watch("guardianConsent")}
+                    error={errors.guardianConsent?.message}
+                    input={register("guardianConsent")}
+                  >
+                    I am the parent or guardian named above (or they have given permission), and I agree to this person
+                    taking part in TLC 2026 and to their details being used as described in the <PrivacyLink />.
+                  </Agreement>
                 )}
+                <p className="px-1 text-[13px] leading-relaxed text-stone-500">
+                  News about other TKP activities is sent only if you ticked that option in <em>Faith &amp; service</em>.
+                  You can withdraw your agreement or ask for your data to be deleted at any time.
+                </p>
               </div>
             </>
           )}
@@ -907,8 +992,63 @@ export function RegistrationForm() {
 
       <p className="mt-5 flex items-center justify-center gap-2 text-center text-[13px] text-stone-500">
         <ShieldCheck className="size-4 shrink-0" aria-hidden />
-        Your answers are saved on this device as you go, and are confidential once submitted.
+        <span>
+          Your answers are saved on this device for up to 12 hours as you go.{" "}
+          <PrivacyLink>How we use your details</PrivacyLink>
+        </span>
       </p>
+    </div>
+  );
+}
+
+/** Opens the privacy notice in a new tab, so the form (and its draft) stays open. */
+function PrivacyLink({ children = "privacy notice" }: { children?: React.ReactNode }) {
+  return (
+    <Link
+      href="/privacy"
+      target="_blank"
+      className="font-medium text-pine-700 underline decoration-pine-300 underline-offset-2 hover:text-pine-900"
+    >
+      {children}
+    </Link>
+  );
+}
+
+function Agreement({
+  id,
+  checked,
+  error,
+  input,
+  children,
+}: {
+  id: string;
+  checked: boolean;
+  error?: string;
+  input: UseFormRegisterReturn;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <label
+        className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-pine-600/20 ${
+          checked ? "border-pine-300 bg-pine-50/60" : error ? "border-berry-500/40 bg-berry-50" : "border-stone-200 bg-stone-50"
+        }`}
+      >
+        <input
+          type="checkbox"
+          {...input}
+          aria-invalid={!!error}
+          aria-describedby={error ? `${id}-error` : undefined}
+          className="mt-0.5 size-5 shrink-0 accent-pine-700"
+        />
+        <span className="text-sm leading-relaxed text-stone-700">{children}</span>
+      </label>
+      {error && (
+        <p id={`${id}-error`} role="alert" className="mt-1.5 flex items-center gap-1.5 text-[13px] font-medium text-berry-600">
+          <CircleAlert className="size-3.5" aria-hidden />
+          {error}
+        </p>
+      )}
     </div>
   );
 }

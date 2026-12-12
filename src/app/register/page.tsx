@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import Link from "next/link";
 import { Suspense } from "react";
 import { CalendarClock } from "lucide-react";
+import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { formatDeadline, isRegistrationOpen } from "@/lib/deadline";
 import { RegistrationForm } from "./registration-form";
@@ -26,6 +27,7 @@ export default function RegisterPage() {
           <RegistrationGate />
         </Suspense>
       </main>
+      <SiteFooter />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRight, CalendarClock, Gift, HandHeart, ShieldCheck, Sparkles, Users } from "lucide-react";
+import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { formatDeadline } from "@/lib/deadline";
 import { PACKAGES } from "@/lib/options";
@@ -110,9 +111,7 @@ export default function Home() {
         </section>
       </main>
 
-      <footer className="border-t border-stone-200 py-8 text-center text-sm text-stone-500">
-        © 2026 The Kingdom Projects (TKP) · Touching Lives at Christmas
-      </footer>
+      <SiteFooter />
     </>
   );
 }
