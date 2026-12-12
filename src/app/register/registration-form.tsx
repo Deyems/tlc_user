@@ -399,6 +399,11 @@ export function RegistrationForm() {
             <>
               <div className="grid gap-5 sm:grid-cols-[150px_1fr]">
                 <Field id="title" label="Title" error={errors.title?.message}>
+                  {/* Side by side (sm and up), Full name has a one-line hint under its label: an
+                      invisible line of the same size keeps the two boxes level. */}
+                  <p aria-hidden className="-mt-0.5 mb-2 hidden text-[13px] sm:block">
+                    &nbsp;
+                  </p>
                   <SelectWrap>
                     <select id="title" {...register("title")} className="input-base appearance-none pr-10">
                       <option value="">Select…</option>
