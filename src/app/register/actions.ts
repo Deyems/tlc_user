@@ -4,6 +4,8 @@ import { randomInt } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { isRegistrationOpen } from "@/lib/deadline";
+import { logError } from "@/lib/log";
+import { PRIVACY_NOTICE_VERSION } from "@/lib/privacy";
 import { clientIp, isBot, rateLimit } from "@/lib/protection";
 import { emailSchema, parseRegistration, type FieldErrorMap } from "@/lib/validation";
 
@@ -64,7 +66,7 @@ export async function checkEmailAvailable(email: string): Promise<{ available: b
   try {
     return { available: !(await emailExists(parsed.data)) };
   } catch (err) {
-    console.error("checkEmailAvailable failed", err);
+    logError("checkEmailAvailable failed", err);
     return { available: true }; // never block the user on a failed pre-check; submit re-checks
   }
 }
@@ -123,10 +125,15 @@ export async function submitRegistration(input: unknown): Promise<SubmitResult> 
     for (let attempt = 0; attempt < 3; attempt++) {
       const reference = makeReference();
       try {
+        // parseRegistration has checked the consent box (and the guardian's, for under-18s).
+        const now = new Date();
         await db.insert(schema.registrations).values({
           ...data,
           supportAmount: data.supportAmount === null ? null : Number(data.supportAmount),
           reference,
+          consentedAt: now,
+          privacyNoticeVersion: PRIVACY_NOTICE_VERSION,
+          guardianConsentedAt: data.isMinor ? now : null,
         });
         return { ok: true, reference, firstName: data.fullName.split(/\s+/)[0], email: data.email };
       } catch (err) {
@@ -145,7 +152,7 @@ export async function submitRegistration(input: unknown): Promise<SubmitResult> 
     }
     throw new Error("Could not generate a unique reference");
   } catch (err) {
-    console.error("submitRegistration failed", err);
+    logError("submitRegistration failed", err);
     return {
       ok: false,
       code: "SERVER",

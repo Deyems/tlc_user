@@ -12,7 +12,16 @@ export const AGE_BRACKETS = [
   "Above 75",
 ] as const;
 
-export const BORN_AGAIN = ["Yes", "No", "Not Sure"] as const;
+/** Faith answers are sensitive data (NDPA s.30), so not answering is always an option. */
+export const BORN_AGAIN = ["Yes", "No", "Not Sure", "Prefer not to say"] as const;
+
+/** Age brackets that may include someone under 18 (a parent or guardian must then agree). */
+export const UNDER_18_BRACKET = "Below 16";
+export const MAYBE_UNDER_18_BRACKET = "16 – 21";
+
+/** True when the answers say the person is under 18. */
+export const isMinorAnswer = (ageBracket: unknown, under18: unknown) =>
+  ageBracket === UNDER_18_BRACKET || (ageBracket === MAYBE_UNDER_18_BRACKET && under18 === "Yes");
 
 export const CURRENCIES = [
   { value: "NGN", label: "₦ Naira" },
